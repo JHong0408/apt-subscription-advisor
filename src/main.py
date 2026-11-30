@@ -170,6 +170,10 @@ def expand_with_house_types(notice: dict, min_area_sqm: float) -> list[dict]:
         fallback["variant_id"] = f"{pblanc_no}:unknown"
         return [fallback]
 
+    # 임시 진단용: 주택형별 공급세대수 필드명을 실제 응답으로 확인하기 위함.
+    # 확인되면 이 블록은 지운다.
+    print(f"[main][추적:세대수] {pblanc_no} Mdl 원본 1건: {raw_models[0]!r}")
+
     variants: list[dict] = []
     for raw in raw_models:
         model = cheongyak_api.parse_house_type(raw)
