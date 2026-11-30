@@ -365,4 +365,8 @@ def parse_house_type(raw: dict) -> dict:
         "area_sqm": parse_area_from_house_ty(house_ty),
         # LTTOT_TOP_AMOUNT는 만원 단위 문자열(콤마 포함 가능) - main.py의 _to_int()에서 정수 변환
         "price_manwon": raw.get("LTTOT_TOP_AMOUNT"),
+        # SUPLY_HSHLDCO(공급세대수) - 2026-11-30 실제 응답으로 확인. 일반분양/무순위/
+        # 임의공급 전부 공통으로 있는 필드(일반분양은 특공 유형별 세부 필드도 더 있지만
+        # 여기선 전체 공급세대수만 씀).
+        "supply_count": raw.get("SUPLY_HSHLDCO"),
     }

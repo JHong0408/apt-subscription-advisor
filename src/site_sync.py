@@ -58,6 +58,7 @@ def sync_notice(
                 "house_ty": a["variant"].get("house_ty"),
                 "area_sqm": a["variant"].get("area_sqm"),
                 "price_manwon": a["variant"].get("price_manwon"),
+                "supply_count": a["variant"].get("supply_count"),
                 "variant_id": a["variant"].get("variant_id"),
                 "margin": a["margin"],
                 "loan": a["loan"],

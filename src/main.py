@@ -170,10 +170,6 @@ def expand_with_house_types(notice: dict, min_area_sqm: float) -> list[dict]:
         fallback["variant_id"] = f"{pblanc_no}:unknown"
         return [fallback]
 
-    # 임시 진단용: 주택형별 공급세대수 필드명을 실제 응답으로 확인하기 위함.
-    # 확인되면 이 블록은 지운다.
-    print(f"[main][추적:세대수] {pblanc_no} Mdl 원본 1건: {raw_models[0]!r}")
-
     variants: list[dict] = []
     for raw in raw_models:
         model = cheongyak_api.parse_house_type(raw)
@@ -187,6 +183,7 @@ def expand_with_house_types(notice: dict, min_area_sqm: float) -> list[dict]:
         # 값도 analyze_notice()의 계산용 값과 동일하게 여기서 정수로 정리해둔다 (안 그러면
         # 계산은 맞는데 사이트에 보여주는 분양가만 콤마 때문에 NaN으로 깨짐).
         variant["price_manwon"] = _to_int(model.get("price_manwon"))
+        variant["supply_count"] = _to_int(model.get("supply_count"))
         variant["variant_id"] = f"{pblanc_no}:{model.get('house_ty') or 'unknown'}"
         variants.append(variant)
 
