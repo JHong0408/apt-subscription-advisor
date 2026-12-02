@@ -16,7 +16,7 @@
   2. 국토부 실거래가 API → 공고 지역 최근 실거래가 조회
   3. analyzer.py → 분양가 vs 실거래가 격차("안전마진") 계산, DSR 대략치 계산
   4. claude_advisor.py → 위 데이터 + 내 프로필을 Claude에 넘겨 개인화 추천 생성 +
-     mhb-blog.com/homedubu.com 참고자료 웹검색
+     mhb-blog.com 참고자료 웹검색
   5. site_sync.py → apt-advisor 사이트(Cloudflare Worker)의 POST /api/sync로 결과 전송
 ```
 

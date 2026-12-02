@@ -9,9 +9,9 @@
    -- 여기까지는 "접수중인 공고 전부"에 대해 매일 다시 계산한다 (Claude 호출이
    아니라 RTMS 조회라 비용 부담이 없고, 사이트에서 항상 최신 안전마진을 보여주기 위함).
 5. "공고+주택형" 조합이 seen_notices.json에 이미 있으면(=예전에 한 번 처리한 적
-   있으면) Claude 웹검색(homedubu.com/mhb-blog.com 참고자료, reference_finder.py)은
-   건너뛴다 - 이 부분만 비용/시간이 크기 때문에 공고당 딱 1번만. AI 추천 문구는 만들지
-   않는다 - 참고 URL만 제공한다.
+   있으면) Claude 웹검색(mhb-blog.com 참고자료, reference_finder.py)은 건너뛴다 -
+   이 부분만 비용/시간이 크기 때문에 공고당 딱 1번만. AI 추천 문구는 만들지 않는다 -
+   참고 URL만 제공한다.
 6. apt-advisor 사이트(Cloudflare Worker + D1)로 결과를 전송한다 (site_sync.py).
    신규 처리를 건너뛴 공고는 references를 None으로 보내서, 사이트에 이미 저장된 값을
    덮어쓰지 않고 안전마진/대출한도만 최신화한다. 알림 채널은 Slack이 아니라 이 사이트
@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -307,7 +306,6 @@ def _to_int(value) -> int | None:
 
 
 MHB_DOMAIN = "mhb-blog.com"
-HOMEDUBU_DOMAIN = "homedubu.com"
 
 
 def _ref_seen_key(domain: str, notice_id: str) -> str:
@@ -347,11 +345,11 @@ def _record_ref_result(domain: str, notice_id: str, result: dict | None, seen_id
 def _ref_failed_once_key(domain: str, notice_id: str) -> str:
     """타임아웃/API 오류 등 "실패"가 처음 한 번 있었음을 기록하는 임시 키.
 
-    "없음"과 달리 실패는 원래 카운트를 안 해서 homedubu.com처럼 자주 타임아웃나는
-    도메인이 공고가 마감될 때까지 매일 무제한 재시도되며 Claude 비용을 계속
-    소모하는 문제가 있었다(2026-10-06 실제 사용량으로 확인). 그래서 "없음"과 같은
-    2회 연속 규칙을 실패에도 적용한다 - 단 "없음"(검색 자체는 성공) 카운트와는
-    별도로 추적한다(원인이 다르므로 섞지 않음).
+    "없음"과 달리 실패는 원래 카운트를 안 해서 자주 타임아웃나는 도메인이 공고가
+    마감될 때까지 매일 무제한 재시도되며 Claude 비용을 계속 소모하는 문제가
+    있었다(2026-10-06 실제 사용량으로 확인). 그래서 "없음"과 같은 2회 연속 규칙을
+    실패에도 적용한다 - 단 "없음"(검색 자체는 성공) 카운트와는 별도로 추적한다
+    (원인이 다르므로 섞지 않음).
     """
     return f"ref-failed-once:{domain}:{notice_id}"
 
@@ -367,50 +365,29 @@ def _record_ref_failure(domain: str, notice_id: str, house_name: str, seen_ids: 
         print(f"[main] {domain} 검색 1회 실패 - 다음 실행에서 재시도 ({house_name})")
 
 
-def fetch_blog_references(house_name: str, notice_id: str, seen_ids: set[str]) -> tuple[dict | None, dict | None]:
-    """mhb-blog/homedubu 참고자료를 동시에 검색해서 (mhb_reference, homedubu_reference)로 반환.
+def fetch_blog_references(house_name: str, notice_id: str, seen_ids: set[str]) -> dict | None:
+    """mhb-blog 참고자료를 검색해서 반환.
 
-    이미 최종 확정된 도메인은 seen_ids에 ref:{domain}:{notice_id}로 기록돼 있어서
+    (과거에는 homedubu.com도 같이 검색했으나, 거의 항상 타임아웃/실패해서 비용만
+    소모하고 실제로 찾아지는 경우가 드물어 2026-12-02 제거함.)
+
+    이미 최종 확정된 공고는 seen_ids에 ref:{domain}:{notice_id}로 기록돼 있어서
     건너뛴다. 확정되는 경우: (1) 글을 찾음, (2) "없음"이 2회 연속, (3) 타임아웃/API
     오류 같은 실패가 2회 연속(3번째부턴 포기) - (1)(2)는 _record_ref_result, (3)은
-    _record_ref_failure 참고. 처음 한 번만 실패/없음인 도메인은 다음 실행에서
-    재시도된다 - 이미 확정된 다른 도메인 참고자료를 헛되이 다시 검색하며 비용을
-    낭비하지 않는다.
-
-    둘 다 Claude API에 웹검색 포함 요청을 보내는데(최악의 경우 각각 최대 90초),
-    순차로 하면 공고 하나당 최대 180초까지 걸려서 job 타임아웃 위험이 커진다.
-    서로 완전히 독립적인 조회라 동시에 실행해서 대기 시간을 절반(최대 90초)으로 줄인다.
+    _record_ref_failure 참고.
     """
     mhb_key = _ref_seen_key(MHB_DOMAIN, notice_id)
-    homedubu_key = _ref_seen_key(HOMEDUBU_DOMAIN, notice_id)
+    if mhb_key in seen_ids:
+        return None
 
-    mhb_reference: dict | None = None
-    homedubu_reference: dict | None = None
-
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = {}
-        if mhb_key not in seen_ids:
-            futures["mhb"] = executor.submit(claude_advisor.find_mhb_blog_reference, house_name)
-        if homedubu_key not in seen_ids:
-            futures["homedubu"] = executor.submit(claude_advisor.find_homedubu_reference, house_name)
-
-        if "mhb" in futures:
-            try:
-                mhb_reference = futures["mhb"].result()
-                _record_ref_result(MHB_DOMAIN, notice_id, mhb_reference, seen_ids)
-            except Exception as e:  # noqa: BLE001
-                print(f"[main] mhb-blog 참고 자료 검색 실패({house_name}): {e}")
-                _record_ref_failure(MHB_DOMAIN, notice_id, house_name, seen_ids)
-
-        if "homedubu" in futures:
-            try:
-                homedubu_reference = futures["homedubu"].result()
-                _record_ref_result(HOMEDUBU_DOMAIN, notice_id, homedubu_reference, seen_ids)
-            except Exception as e:  # noqa: BLE001
-                print(f"[main] homedubu 참고 자료 검색 실패({house_name}): {e}")
-                _record_ref_failure(HOMEDUBU_DOMAIN, notice_id, house_name, seen_ids)
-
-    return mhb_reference, homedubu_reference
+    try:
+        mhb_reference = claude_advisor.find_mhb_blog_reference(house_name)
+        _record_ref_result(MHB_DOMAIN, notice_id, mhb_reference, seen_ids)
+        return mhb_reference
+    except Exception as e:  # noqa: BLE001
+        print(f"[main] mhb-blog 참고 자료 검색 실패({house_name}): {e}")
+        _record_ref_failure(MHB_DOMAIN, notice_id, house_name, seen_ids)
+        return None
 
 
 def main() -> None:
@@ -460,27 +437,23 @@ def main() -> None:
         new_variant_ids = [v["variant_id"] for v in type_variants if v["variant_id"] not in seen_ids]
         is_new_notice = bool(new_variant_ids)
         # 참고자료 검색은 "주택형"이 아니라 "공고(단지)" 단위 + 도메인별로 완료 여부를 본다 -
-        # 지난번에 mhb-blog는 성공하고 homedubu만 타임아웃 났으면, 이번엔 homedubu만 재시도한다.
-        refs_incomplete = (
-            _ref_seen_key(MHB_DOMAIN, notice_id) not in seen_ids
-            or _ref_seen_key(HOMEDUBU_DOMAIN, notice_id) not in seen_ids
-        )
+        refs_incomplete = _ref_seen_key(MHB_DOMAIN, notice_id) not in seen_ids
 
         if is_new_notice:
             new_notice_count += 1
 
         if ENABLE_BLOG_SEARCH and (is_new_notice or refs_incomplete):
-            # Claude 호출(블로그 웹검색)은 비용/시간이 커서 도메인당 성공할 때까지만 재시도한다.
+            # Claude 호출(블로그 웹검색)은 비용/시간이 커서 성공할 때까지만 재시도한다.
             # AI 추천 문구는 만들지 않기로 함 - 참고 URL만 제공한다.
             house_name = type_variants[0].get("house_name")
-            mhb_reference, homedubu_reference = fetch_blog_references(house_name, notice_id, seen_ids)
-            references = reference_finder.find_all_references(mhb_reference, homedubu_reference)
+            mhb_reference = fetch_blog_references(house_name, notice_id, seen_ids)
+            references = reference_finder.find_all_references(mhb_reference)
             # references가 빈 리스트([])여도 그대로 보낸다 - apt-advisor 쪽이 기존 값과
-            # 병합(merge)하므로, 이번에 새로 못 찾은 도메인이 있어도 예전에 이미 찾아둔
-            # 다른 도메인 참고자료를 지우지 않는다.
+            # 병합(merge)하므로, 이번에 새로 못 찾았어도 예전에 이미 찾아둔 참고자료를
+            # 지우지 않는다.
         else:
-            # 두 도메인 다 이미 완료된 공고이거나, ENABLE_BLOG_SEARCH가 꺼져있는 경우 -
-            # 참고자료 관련 호출 자체를 안 함. 꺼져있는 동안은 seen_ids의 ref: 키도 안 건드리므로,
+            # 이미 완료된 공고이거나, ENABLE_BLOG_SEARCH가 꺼져있는 경우 - 참고자료
+            # 관련 호출 자체를 안 함. 꺼져있는 동안은 seen_ids의 ref: 키도 안 건드리므로,
             # 나중에 다시 켜면 그때부터 정상적으로 검색을 재개한다.
             references = None
 
